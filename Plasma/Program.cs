@@ -10,6 +10,7 @@ using System.Runtime.Intrinsics;
 
 const int w = 16 * 60;
 const int h = 9 * 60;
+const int frameCount = 240;
 
 Configuration.Default.PreferContiguousImageBuffers = true;
 using Image<Rgba32> gif = new(w, h, Color.Black);
@@ -17,10 +18,37 @@ using Image<Rgba32> gif = new(w, h, Color.Black);
 var gifMetaData = gif.Metadata.GetGifMetadata();
 gifMetaData.RepeatCount = 0;
 
-for (int i = 0; i < 240; i++)
+var tasks = new Task[Environment.ProcessorCount];
+var frames = new ImageFrame<Rgba32>[Environment.ProcessorCount];
+
+var i = 0;
+
+while (i + Environment.ProcessorCount <= frameCount)
+{
+    for (var j = 0; j < Environment.ProcessorCount; j++)
+        frames[j] = gif.Frames.CreateFrame();
+
+    for (var j = 0; j < Environment.ProcessorCount; j++)
+    {
+        var frame = frames[j];
+        var counter = i++;
+        tasks[j] = Task.Run(() => ProcessFrame(counter, frame));
+    }
+
+    await Task.WhenAll(tasks);
+}
+
+for (; i < frameCount; i++)
 {
     var frame = gif.Frames.CreateFrame();
 
+    ProcessFrame(i, frame);
+}
+
+await gif.SaveAsGifAsync("plasma.gif");
+
+static void ProcessFrame(int i, ImageFrame<Rgba32> frame)
+{
     frame.ProcessPixelRows(a =>
     {
         var t = new Vector2((float)i / 240 * 2 * float.Pi);
@@ -49,10 +77,9 @@ for (int i = 0; i < 240; i++)
 
                 var pixel = Vector128.ConvertToInt32(o.AsVector128()).AsByte();
 
-                Unsafe.Add(ref rowPtr, x) = new Rgba32(pixel[0], pixel[4], pixel[8]);
+                if (Vector128.GreaterThanAny(pixel, Vector128<byte>.Zero))
+                    Unsafe.Add(ref rowPtr, x) = new Rgba32(pixel[0], pixel[4], pixel[8]);
             }
         }
     });
 }
-
-await gif.SaveAsGifAsync("plasma.gif");
